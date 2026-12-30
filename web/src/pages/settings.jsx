@@ -1,0 +1,43 @@
+import { useState } from 'react';
+import { Badge } from '@astryxdesign/core/Badge';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Button } from '@astryxdesign/core/Button';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Link } from '@astryxdesign/core/Link';
+import { TabList, Tab } from '@astryxdesign/core/TabList';
+import { VStack } from '@astryxdesign/core/VStack';
+import { api, dmy, put, STATES, useLoad } from '../lib.js';
+import { DataTable, Field, FormDialog, Loading, Page, Panel, readForm, toForm, useAction, useMe } from '../ui.jsx';
+
+const SHOP = [{ name: 'name', label: 'Shop name', required: true }, { name: 'phone', label: 'Phone', type: 'tel' }, { name: 'gstin', label: 'GSTIN' }, { name: 'state', label: 'State', type: 'select', options: STATES, hint: 'Decides CGST + SGST or IGST' }, { name: 'upi', label: 'UPI ID', hint: 'Printed on bills' }, { name: 'opening_cash', label: 'Cash in drawer when you started', type: 'money' }, { name: 'address', label: 'Address', wide: true }, { name: 'terms', label: 'Terms printed on the bill', type: 'area', rows: 2 }];
+const RULES = [{ name: 'max_discount_pct', label: 'Most discount a salesperson can give (%)', type: 'number' }, { name: 'credit_days', label: 'Usual days to pay udhaar', type: 'number' }, { name: 'low_margin_pct', label: 'Low margin means below (%)', type: 'number' }, { name: 'lead_days', label: 'Days a supplier takes to deliver', type: 'number' }, { name: 'cover_days', label: 'Days of stock to order for', type: 'number' }, { name: 'cctv_window_min', label: 'Minutes to look for a matching bill', type: 'number' }];
+const TPL = [['tpl_invoice', 'Bill', '{name} {invoice} {amount} {paid} {balance} {shop}'], ['tpl_payment', 'Payment receipt', '{name} {amount} {balance} {shop}'], ['tpl_reminder', 'Udhaar reminder', '{name} {amount} {shop}'], ['tpl_offer', 'Offer', '{name} {offer} {shop}'], ['tpl_warranty', 'Warranty update', '{name} {product} {status} {shop}']].map(([name, label, hint]) => ({ name, label, hint: `You can use ${hint}`, type: 'area', rows: 2 }));
+const REM = [{ name: 'reminder_hour', label: 'Prepare reminders at (hour, 0 to 23)', type: 'number' }, { name: 'reminder_gap_days', label: 'Days between reminders to one person', type: 'number' }];
+const WA = [{ name: 'phone_id', label: 'Phone number ID' }, { name: 'token', label: 'Access token', type: 'password' }, { name: 'lang', label: 'Template language', value: 'en' }, ...['reminder', 'payment', 'invoice', 'offer', 'warranty'].map((k) => ({ name: 't_' + k, label: `${{ reminder: 'Udhaar reminder', payment: 'Payment receipt', invoice: 'Bill', offer: 'Offer', warranty: 'Warranty' }[k]} template name` })), { name: 'auto', label: 'Send udhaar reminders by themselves every day', type: 'check', wide: true }];
+
+function Section({ title, note, fields, row, save }) {
+  const [v, setV] = useState(() => toForm(fields, row)), run = useAction();
+  return <Panel title={title}><form onSubmit={(e) => { e.preventDefault(); run(() => save(readForm(fields, v)), 'Saved'); }}><VStack gap={4}>{note && <div className="muted">{note}</div>}<div className="fields">{fields.map((f) => <div key={f.name} className={f.wide || f.type === 'area' ? 'wide' : ''}><Field f={f} value={v[f.name]} all={v} set={(x) => setV({ ...v, [f.name]: x })} /></div>)}</div><HStack hAlign="end"><Button type="submit" variant="primary" label="Save" /></HStack></VStack></form></Panel>;
+}
+export function Settings() {
+  const me = useMe(), [tab, setTab] = useState('shop'), { data: d, error, reload } = useLoad('/settings'); if (!d) return <Page title="Settings"><Loading error={error} /></Page>;
+  const saveShop = async (f) => { await put('/settings/shop', f); reload(); me.reload(); }, w = d.whatsapp;
+  return <Page title="Settings"><TabList value={tab} onChange={setTab} hasDivider><Tab value="shop" label="Shop" /><Tab value="staff" label="Staff" /><Tab value="wa" label="WhatsApp" /><Tab value="data" label="Backup & activity" /></TabList>
+    {tab === 'shop' && <><Section title="Shop details" fields={SHOP} row={d.shop} save={saveShop} /><Section title="Rules" fields={RULES} row={d.shop} save={saveShop} /></>}
+    {tab === 'staff' && <Staff />}
+    {tab === 'wa' && <>{w.connected ? <Banner status="success" title="The official WhatsApp API is connected" /> : <Banner status="info" title="Works without setup: each message opens in WhatsApp and you press send" description="Fill the details below only if you want messages sent automatically. They come from your WhatsApp Business account at developers.facebook.com." />}
+      <Section title="Reminders" fields={REM} row={d.shop} save={saveShop} /><Section title="Message wording" fields={TPL} row={d.shop} save={saveShop} />
+      <Section title="Official WhatsApp API" note={`WhatsApp only allows approved templates outside a 24 hour chat. Template values must be in this order: reminder (name, amount, shop), payment (name, amount, balance, shop), bill (name, number, amount, balance, shop), offer (name, offer, shop), warranty (name, product, status, shop).${w.has_token ? ' A token is saved. Leave it empty to keep it.' : ''}`} fields={WA} row={{ ...w, ...Object.fromEntries(Object.entries(w.templates ?? {}).map(([k, v]) => ['t_' + k, v])) }} save={async (f) => { await put('/settings/whatsapp', { ...f, templates: Object.fromEntries(Object.entries(f).filter(([k]) => k.startsWith('t_')).map(([k, v]) => [k.slice(2), v])) }); reload(); me.reload(); }} /></>}
+    {tab === 'data' && <Data />}
+  </Page>;
+}
+function Staff() {
+  const me = useMe(), { data, reload } = useLoad('/users'), [open, setOpen] = useState(null);
+  return <Panel title="Staff" actions={<Button variant="primary" label="Add person" onClick={() => setOpen({})} />}>{data && <DataTable search={false} rows={data} columns={[{ key: 'name', label: 'Name', render: (u) => <Link href="#/settings" onClick={(e) => { e.preventDefault(); setOpen(u); }}>{u.name}</Link> }, { key: 'username', label: 'Username' }, { key: 'role', label: 'Role', render: (u) => me.roles.find((r) => r.value === u.role).label }, { key: 'active', label: 'Status', render: (u) => <Badge variant={u.active ? 'success' : 'neutral'} label={u.active ? 'Can sign in' : 'Blocked'} /> }]} />}
+    {open && <FormDialog title={open.id ? 'Edit person' : 'Add person'} row={open.id && { ...open, active: Boolean(open.active) }} fields={[{ name: 'name', label: 'Name', required: true, focus: true }, { name: 'username', label: 'Username', required: true }, { name: 'role', label: 'Role', type: 'select', required: true, options: me.roles, value: 'sales' }, { name: 'password', label: open.id ? 'New password' : 'Password', type: 'password', required: !open.id, hint: open.id ? 'Leave empty to keep the old one' : 'At least 8 characters', auto: 'new-password' }, { name: 'active', label: 'Can sign in', type: 'check', value: true }]} onClose={() => setOpen(null)} onSubmit={async (f) => { open.id ? await put(`/users/${open.id}`, f) : await api('/users', f); reload(); }} />}</Panel>;
+}
+function Data() {
+  const { data } = useLoad('/audit');
+  return <><Panel title="Backup"><VStack gap={3}><div>A copy is made every day in <b>data/backups</b> and the last 30 are kept. Those copies are on the same computer, so also download one often and keep it on a pen drive or Google Drive.</div><div><Button label="Download backup now" variant="primary" href="/api/backup" /></div></VStack></Panel>
+    <Panel title="Who changed what">{data && <DataTable rows={data} columns={[{ key: 'at', label: 'When', width: 150, render: (a) => <span className="num">{dmy(a.at)} {a.at.slice(11, 16)}</span> }, { key: 'user', label: 'Person' }, { key: 'action', label: 'Action', grow: 3 }]} />}</Panel></>;
+}

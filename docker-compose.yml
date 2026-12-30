@@ -1,0 +1,19 @@
+# Put DOMAIN=shop.example.com in a file named .env, then run: docker compose up -d --build
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      HTTPS_PROXY_MODE: "1"
+      SETUP_CODE: ${SETUP_CODE:-}
+    volumes: [data:/data]
+  web:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    command: caddy reverse-proxy --from ${DOMAIN:?Set DOMAIN in .env} --to app:4000
+    ports: ["80:80", "443:443"]
+    volumes: [caddy:/data]
+volumes:
+  data:
+  caddy:

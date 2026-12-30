@@ -1,0 +1,13 @@
+{
+  "name": "electrical-retail-erp",
+  "version": "1.0.0",
+  "description": "Billing, stock, purchases, udhaar and accounts for an electrical and home appliances shop",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "demo": "node --disable-warning=ExperimentalWarning server.js --demo",
+    "test": "node --disable-warning=ExperimentalWarning --test"
+  }
+}

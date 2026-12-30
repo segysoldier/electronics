@@ -1,0 +1,143 @@
+import { createServer } from 'node:http';
+import { readFileSync, existsSync, mkdirSync, readdirSync, unlinkSync, statSync, createReadStream } from 'node:fs';
+import { join, extname, dirname, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomBytes } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
+import { openDb, shop } from './lib/db.js';
+import { AppError, fail, day, now } from './lib/util.js';
+import { ROUTES } from './lib/api.js';
+import { can, login, sessionUser, endSession, saveUser, startSession } from './lib/auth.js';
+import { addEvent, reconcile, cleanImages, imageType } from './lib/cctv.js';
+import { dailyReminders } from './lib/whatsapp.js';
+
+const ROOT = dirname(fileURLToPath(import.meta.url)), PUBLIC = join(ROOT, 'public');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.json': 'application/json' };
+const HEADERS = {
+  'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'same-origin', 'permissions-policy': 'camera=(self), microphone=(), geolocation=()',
+  // React components set inline style attributes, so styles need 'unsafe-inline'; scripts do not.
+  'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+};
+const MAX_BODY = 3e6;
+
+async function readBody(req) {
+  if (!/^application\/json/.test(req.headers['content-type'] ?? '')) fail('Send JSON', 415);
+  const chunks = []; let size = 0;
+  for await (const c of req) { if ((size += c.length) > MAX_BODY) fail('That is too large', 413); chunks.push(c); }
+  try { const b = JSON.parse(Buffer.concat(chunks).toString() || '{}'); if (b && typeof b === 'object' && !Array.isArray(b)) return b; } catch { /* falls through */ }
+  fail('The request was not understood');
+}
+const cookie = (req) => /(?:^|;\s*)sid=([a-f0-9]{64})/.exec(req.headers.cookie ?? '')?.[1];
+
+export function createApp({ dir, setupCode = '', https = false }) {
+  mkdirSync(dir, { recursive: true });
+  const db = openDb(join(dir, 'shop.db')), files = new Map();
+  const sid = (v, age) => `sid=${v}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${https ? '; Secure' : ''}`;
+  const open = () => !db.get('SELECT 1 FROM users');
+  let hits = { at: 0, n: new Map() };
+  const limit = (req, max) => { // sign-in and camera calls, per address per minute
+    const t = Math.floor(Date.now() / 60e3), ip = (https && req.headers['x-forwarded-for']?.split(',').at(-1).trim()) || req.socket.remoteAddress;
+    if (hits.at !== t) hits = { at: t, n: new Map() };
+    const n = (hits.n.get(ip) ?? 0) + 1; hits.n.set(ip, n);
+    if (n > max) fail('Too many tries. Wait a minute.', 429);
+  };
+  const send = (res, status, data, headers = {}) => {
+    const image = data?.$image;
+    if (image) { res.writeHead(status, { ...HEADERS, 'content-type': imageType(image), 'cache-control': 'no-store' }); return res.end(image); }
+    res.writeHead(status, { ...HEADERS, 'content-type': 'application/json', 'cache-control': 'no-store', ...headers }); res.end(JSON.stringify(data ?? { ok: true }));
+  };
+
+  async function api(req, res, url) {
+    const path = url.pathname.slice(4), q = Object.fromEntries(url.searchParams), write = req.method !== 'GET';
+    if (write && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) fail('Blocked: request came from another website', 403);
+    if (path === '/health') return send(res, 200, { ok: true });
+    if (path === '/status') return send(res, 200, { setup: open(), code: open() && Boolean(setupCode), demo: db.setting('demo', false), shop: shop(db).name });
+    if (path === '/setup' && write) {
+      limit(req, 20); const b = await readBody(req);
+      if (!open()) fail('This shop is already set up', 409);
+      if (setupCode && b.code !== setupCode) fail('Setup code is wrong. It is shown where the server was started.', 403);
+      const userId = db.tx(() => { const u = saveUser(db, { ...b, role: 'owner', active: true }); db.set('shop', { name: String(b.shop ?? '').trim().slice(0, 200) || fail('Shop name is required') }); return u; });
+      return send(res, 200, null, { 'set-cookie': sid(startSession(db, userId), 1209600) });
+    }
+    if (path === '/login' && write) { limit(req, 20); const b = await readBody(req); return send(res, 200, null, { 'set-cookie': sid(login(db, b.username, b.password), 1209600) }); }
+    if (path === '/logout' && write) { endSession(db, cookie(req)); return send(res, 200, null, { 'set-cookie': sid('', 0) }); }
+    if (path === '/camera-event' && write) { // for a CCTV recorder or detector that has no login
+      limit(req, 120); const cam = db.get('SELECT id FROM cameras WHERE key=? AND active=1', String(req.headers['x-camera-key'] ?? '')) ?? fail('Camera key is wrong', 401);
+      return send(res, 200, addEvent({ db, user: null }, { ...(await readBody(req)), camera_id: cam.id }, join(dir, 'cctv')));
+    }
+    const user = sessionUser(db, cookie(req)) || fail('Please sign in', 401);
+    if (path === '/backup') {
+      if (user.role !== 'owner') fail('Only the owner can download a backup', 403);
+      const file = backup(db, dir, 'download');
+      res.writeHead(200, { ...HEADERS, 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="shop-${day()}.db"`, 'content-length': statSync(file).size });
+      return createReadStream(file).on('close', () => unlinkSync(file)).pipe(res);
+    }
+    const img = /^\/cctv-image\/([a-f0-9]{24}\.(?:jpg|png))$/.exec(path);
+    if (img) { if (!can(user, 'cctv')) fail('You do not have access to this', 403); const f = join(dir, 'cctv', img[1]); return send(res, 200, { $image: existsSync(f) ? readFileSync(f) : fail('Not found', 404) }); }
+    let seen = false;
+    for (const r of ROUTES) {
+      const m = r.re.exec(path); if (!m) continue; seen = true; if (r.method !== req.method) continue;
+      if (!can(user, r.perm)) fail('You do not have access to this', 403);
+      const body = write && req.method !== 'DELETE' ? await readBody(req) : {};
+      const out = await r.fn({ db, user, q, p: m.groups ?? {}, body, dir });
+      if (write && path !== '/sales/quote') db.insert('audit', { at: now(), user_id: user.id, action: `${req.method} ${path}${out?.id ? ` → ${out.id}` : ''}` });
+      return send(res, 200, out);
+    }
+    fail(seen ? 'Not allowed' : 'Not found', seen ? 405 : 404);
+  }
+  function page(req, res, url) {
+    let f = resolve(PUBLIC, '.' + decodeURIComponent(url.pathname));
+    if (!f.startsWith(PUBLIC + sep) || !existsSync(f) || !statSync(f).isFile()) f = join(PUBLIC, extname(url.pathname) ? 'missing' : 'index.html');
+    if (!existsSync(f)) { res.writeHead(404, HEADERS); return res.end('Not found'); }
+    if (!files.has(f)) { const raw = readFileSync(f); files.set(f, { raw, gz: /\.(js|css|html|svg)$/.test(f) ? gzipSync(raw) : null }); }
+    const { raw, gz } = files.get(f), zip = gz && /\bgzip\b/.test(req.headers['accept-encoding'] ?? '');
+    res.writeHead(200, { ...HEADERS, 'content-type': TYPES[extname(f)] ?? 'application/octet-stream', 'cache-control': f.includes(`${sep}assets${sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache', vary: 'accept-encoding', ...(zip ? { 'content-encoding': 'gzip' } : {}) });
+    res.end(req.method === 'HEAD' ? undefined : zip ? gz : raw);
+  }
+  const server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://x');
+      if (url.pathname.startsWith('/api/')) await api(req, res, url); else page(req, res, url);
+    } catch (e) {
+      const known = e instanceof AppError || e instanceof URIError;
+      if (!known) console.error(now(), req.method, req.url.split('?')[0], e);
+      if (res.headersSent) return res.destroy();
+      send(res, known ? e.status ?? 400 : 500, { error: known && e.status ? e.message : 'Something went wrong. Nothing was saved. Please try again.' });
+    }
+  });
+  server.requestTimeout = 30e3;
+  return { server, db };
+}
+
+export function backup(db, dir, name = day()) {
+  const to = join(dir, 'backups'); mkdirSync(to, { recursive: true });
+  const file = join(to, `shop-${name}${name === 'download' ? '-' + randomBytes(6).toString('hex') : ''}.db`);
+  if (!existsSync(file)) db.raw.prepare('VACUUM INTO ?').run(file);
+  if (name !== 'download') for (const old of readdirSync(to).filter((f) => /^shop-\d{4}-\d\d-\d\d\.db$/.test(f)).sort().slice(0, -30)) unlinkSync(join(to, old));
+  return file;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const demo = process.argv.includes('--demo');
+  const host = process.env.HOST || '127.0.0.1', port = Number(process.env.PORT) || (demo ? 4100 : 4000), local = ['127.0.0.1', 'localhost', '::1'].includes(host);
+  const dir = resolve(process.env.DATA_DIR || join(ROOT, 'data'), demo ? 'demo' : '');
+  if (demo && !local) { console.error('The demo has a known password, so it only runs on this computer.'); process.exit(1); }
+  const setupCode = local ? '' : process.env.SETUP_CODE || randomBytes(4).toString('hex');
+  const { server, db } = createApp({ dir, setupCode, https: process.env.HTTPS_PROXY_MODE === '1' });
+  if (demo && !db.get('SELECT 1 FROM users')) { console.log('Preparing sample data...'); (await import('./lib/demo.js')).seed(db); }
+  server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `The app is already running. Open http://localhost:${port}` : e); process.exit(1); });
+  server.listen(port, host, () => {
+    console.log(`\n  Ready. Open http://localhost:${port}\n`);
+    if (demo) console.log('  Sample shop. Sign in as: owner / demo1234\n');
+    if (setupCode && !db.get('SELECT 1 FROM users')) console.log(`  First-time setup code: ${setupCode}\n`);
+  });
+  const chores = async () => {
+    try {
+      backup(db, dir); reconcile(db);
+      if (!demo && db.setting('reminded') !== day() && new Date().getHours() >= shop(db).reminder_hour) { db.set('reminded', day()); cleanImages(db, join(dir, 'cctv')); await dailyReminders(db); }
+    } catch (e) { console.error(now(), 'daily work', e); }
+  };
+  chores(); setInterval(chores, 10 * 60e3).unref();
+  const stop = () => { server.close(() => { db.raw.close(); process.exit(0); }); server.closeAllConnections(); };
+  process.on('SIGINT', stop); process.on('SIGTERM', stop);
+}

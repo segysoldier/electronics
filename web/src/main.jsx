@@ -1,0 +1,52 @@
+import { StrictMode, useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Theme } from '@astryxdesign/core/theme';
+import { LayerProvider } from '@astryxdesign/core/Layer';
+import { AppShell } from '@astryxdesign/core/AppShell';
+import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
+import { Banner } from '@astryxdesign/core/Banner';
+import { BarChart3, BookOpen, Boxes, Cctv, IndianRupee, LayoutDashboard, LogOut, MessageCircle, Package, ReceiptText, ScanBarcode, Settings as Cog, ShieldCheck, Tag, Truck, Users } from 'lucide-react';
+import { shopTheme } from './theme/shop.js';
+import './app.css';
+import { api } from './lib.js';
+import { Loading, Me } from './ui.jsx';
+import { Gate } from './pages/gate.jsx';
+import { Dashboard } from './pages/dashboard.jsx';
+import { Sell } from './pages/sell.jsx';
+import { Bills, Bill } from './pages/bills.jsx';
+import { Products, Stock } from './pages/products.jsx';
+import { Purchases, Suppliers } from './pages/purchases.jsx';
+import { Customers } from './pages/customers.jsx';
+import { Accounts } from './pages/accounts.jsx';
+import { Marketing, Schemes } from './pages/marketing.jsx';
+import { Cameras } from './pages/cameras.jsx';
+import { Warranty } from './pages/warranty.jsx';
+import { Insights } from './pages/insights.jsx';
+import { Settings } from './pages/settings.jsx';
+
+// path, label, icon, page, who may see it (any of these permissions)
+const NAV = [
+  ['Counter', [['', 'Dashboard', LayoutDashboard, Dashboard], ['sell', 'New bill', ScanBarcode, Sell, ['sell']], ['bills', 'Bills & returns', ReceiptText, Bills, ['sell', 'finance']], ['customers', 'Customers & udhaar', Users, Customers, ['customers']], ['warranty', 'Warranty claims', ShieldCheck, Warranty, ['claims']]]],
+  ['Stock', [['products', 'Products', Package, Products], ['stock', 'Stock & counting', Boxes, Stock, ['stock', 'sell']], ['purchases', 'Purchases', Truck, Purchases, ['receive']], ['suppliers', 'Suppliers', IndianRupee, Suppliers, ['purchases']], ['cameras', 'CCTV check', Cctv, Cameras, ['cctv']]]],
+  ['Business', [['accounts', 'Accounts & GST', BookOpen, Accounts, ['finance']], ['insights', 'Insights', BarChart3, Insights, ['insights']], ['schemes', 'Schemes', Tag, Schemes, ['marketing']], ['messages', 'WhatsApp', MessageCircle, Marketing, ['marketing']], ['settings', 'Settings', Cog, Settings, ['settings']]]],
+];
+const read = () => { const [path, q = ''] = location.hash.replace(/^#\/?/, '').split('?'); const [page = '', id] = path.split('/'); return { page, id, q: Object.fromEntries(new URLSearchParams(q)) }; };
+
+function App() {
+  const [status, setStatus] = useState(null), [me, setMe] = useState(null), [error, setError] = useState(''), [at, setAt] = useState(read);
+  const load = async () => { try { const s = await api('/status'); setStatus(s); if (!s.setup) setMe(await api('/me').catch((e) => { if (e.status === 401) return null; throw e; })); } catch (e) { setError(e.message); } };
+  useEffect(() => { load(); const f = () => setAt(read()); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f); }, []);
+  useEffect(() => { document.title = me?.shop.name || status?.shop || 'Shop'; }, [me, status]);
+  if (error || !status) return <Loading error={error} />;
+  if (!me) return <Gate status={status} onDone={load} />;
+  const may = (need) => !need || me.user.perms.includes('*') || need.some((p) => me.user.perms.includes(p));
+  const all = NAV.flatMap(([, items]) => items), here = all.find(([p]) => p === at.page), View = at.page === 'bill' ? Bill : here && may(here[4]) ? here[3] : null;
+  const nav = <SideNav collapsible header={<SideNavHeading heading={me.shop.name || 'My shop'} subheading={`${me.user.name}, ${me.user.role_label}`} icon={<img src="/icon.svg" alt="" width="32" height="32" />} headingHref="#/" />}
+    footer={<SideNavItem label="Sign out" icon={LogOut} onClick={async () => { await api('/logout', {}).catch(() => {}); location.hash = ''; location.reload(); }} />}>
+    {NAV.map(([title, items]) => { const seen = items.filter((i) => may(i[4])); return seen.length > 0 && <SideNavSection key={title} title={title}>{seen.map(([p, label, icon]) => <SideNavItem key={p} label={label} icon={icon} href={`#/${p}`} isSelected={at.page === p || (p === 'bills' && at.page === 'bill')} />)}</SideNavSection>; })}
+  </SideNav>;
+  return <Me.Provider value={{ ...me, reload: load }}><AppShell sideNav={nav} variant="elevated" banner={status.demo ? <Banner container="section" status="info" title="Sample shop. Everything here is made up, so try anything." /> : undefined}>
+    {View ? <View key={at.page + (at.id ?? '')} id={at.id} q={at.q} /> : <div className="page"><Banner status="warning" title="You do not have access to this page" description="Ask the owner to change your role if you need it." /></div>}
+  </AppShell></Me.Provider>;
+}
+createRoot(document.getElementById('root')).render(<StrictMode><Theme theme={shopTheme}><LayerProvider><App /></LayerProvider></Theme></StrictMode>);

@@ -2,6 +2,8 @@
 
 Billing, stock, purchases, udhaar, accounts, GST, WhatsApp, warranty, CCTV checks and insights for one shop. It runs on the shop computer or on a server of your own.
 
+Try the demo: **https://segysoldier.github.io/electronics/**. It is a sample shop that runs inside your browser. Nothing you type is sent anywhere, and refreshing starts it again. Do not use it for real records.
+
 ## Start on Windows
 
 1. Double-click **start-demo.bat** to try a sample shop. Sign in with `owner` and `demo1234`.
@@ -98,5 +100,7 @@ npm test
 npm run demo
 cd web && npm ci && npm run build
 ```
+
+The demo website is the same server and screens built to run in a browser tab, from `web/demo`. `npm run build:demo` in `web` writes it to `demo-site`, and the `gh-pages` branch holds what is published.
 
 `AGENTS.md` has the coding rules. `licences` lists other people's work used here.

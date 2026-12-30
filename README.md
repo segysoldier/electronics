@@ -77,6 +77,8 @@ docker compose logs app
 
 The log shows a setup code. Open your domain, enter the code and create the owner. HTTPS is set up automatically. The data is in the Docker volume `data`; download a backup often.
 
+To get a newer version later, download a backup, then run `git pull && docker compose up -d --build`. Your data stays.
+
 Vercel, Netlify and GitHub Pages will not work, because the app needs a disk that keeps its files. Run one copy only.
 
 | Setting | Default | Meaning |

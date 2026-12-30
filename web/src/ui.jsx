@@ -21,15 +21,18 @@ import { api, dmy, download, iso, money, paise, pname, qty, rupee, shift } from 
 export const Me = createContext(null);
 export const useMe = () => { const me = useContext(Me); return { ...me, can: (p) => me.user.perms.includes('*') || me.user.perms.includes(p) }; };
 
+const Title = createContext(''); // so a screen reader can say which table it is in
 export const Page = ({ title, note, actions, children }) => (
   <div className="page"><VStack gap={5}>
     <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}><div><Heading level={1}>{title}</Heading>{note && <div className="muted">{note}</div>}</div>{actions && <HStack gap={2} wrap="wrap">{actions}</HStack>}</HStack>
-    {children}
+    <Title value={title}>{children}</Title>
   </VStack></div>
 );
 export const Panel = ({ title, actions, children }) => (
-  <Card><VStack gap={3}>{(title || actions) && <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">{title && <Heading level={2}>{title}</Heading>}{actions}</HStack>}<div>{children}</div></VStack></Card>
+  <Card><VStack gap={3}>{(title || actions) && <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">{title && <Heading level={2}>{title}</Heading>}{actions}</HStack>}<div>{title ? <Title value={title}>{children}</Title> : children}</div></VStack></Card>
 );
+// A button inside a table row; the name of the row is added for screen readers
+export const RowButton = ({ label, of, ...p }) => <Button size="sm" label={`${label} ${of}`} {...p}>{label}</Button>;
 export const Loading = ({ error }) => error ? <Banner status="error" title={error} /> : <HStack hAlign="center" padding={8}><Spinner label="Loading" /></HStack>;
 export const Figures = ({ items }) => (
   <div className="figures">{items.filter(Boolean).map(([label, value, { href, note, tone } = {}]) => { const T = href ? 'a' : 'div'; return <T key={label} className="figure" href={href}><span>{label}</span><b className={tone}>{value}</b>{note && <span>{note}</span>}</T>; })}</div>
@@ -46,7 +49,7 @@ export function useAction() {
 
 // columns: { key, label, money, num, date, render, width }
 export function DataTable({ rows, columns, search = true, file, empty = 'Nothing here yet', emptyNote, filters, pageSize = 25 }) {
-  const [q, setQ] = useState(''), [page, setPage] = useState(1);
+  const [q, setQ] = useState(''), [page, setPage] = useState(1), title = useContext(Title);
   const found = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     return words.length ? rows.filter((r) => { const s = columns.map((c) => c.text ? c.text(r) : c.date ? dmy(r[c.key]) : r[c.key]).join(' ').toLowerCase(); return words.every((w) => s.includes(w)); }) : rows;
@@ -54,7 +57,7 @@ export function DataTable({ rows, columns, search = true, file, empty = 'Nothing
   const last = Math.max(1, Math.ceil(found.length / pageSize)), at = Math.min(page, last);
   const pagination = useTablePagination({ page: at, onPageChange: setPage, totalItems: found.length, pageSize });
   const shown = columns.filter((c) => !c.hidden), act = shown.findIndex((c) => c.key === 'actions');
-  if (act > 1 && innerWidth < 700) shown.splice(1, 0, ...shown.splice(act, 1)); // buttons stay in reach on a phone
+  if (act > 1 && innerWidth < 1100) shown.splice(1, 0, ...shown.splice(act, 1)); // buttons stay in reach on a phone or tablet
   const width = (c) => c.width ?? (c.money ? 95 : c.date ? 100 : c.num ? 80 : c.grow >= 2 ? 170 : 110);
   const cols = shown.map((c) => ({
     key: c.key, header: c.label, align: c.money || c.num ? 'end' : undefined, width: proportional(width(c), { minWidth: width(c) }),
@@ -67,7 +70,7 @@ export function DataTable({ rows, columns, search = true, file, empty = 'Nothing
         {filters}
         {file && rows.length > 0 && <Button label="Download for Excel" variant="ghost" onClick={() => download(file, found, columns.filter((c) => c.key !== 'actions'))} />}
       </div>}
-      <Table data={found.slice((at - 1) * pageSize, at * pageSize)} columns={cols} idKey={(r) => r.id ?? r.key ?? found.indexOf(r)} hasHover density="compact" plugins={{ pagination }}
+      <Table aria-label={title} data={found.slice((at - 1) * pageSize, at * pageSize)} columns={cols} idKey={(r) => r.id ?? r.key ?? found.indexOf(r)} hasHover density="compact" plugins={{ pagination }}
         emptyState={<EmptyState isCompact title={rows.length ? 'No match' : empty} description={rows.length ? 'Try another word.' : emptyNote} />} />
     </VStack>
   );

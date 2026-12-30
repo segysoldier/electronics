@@ -154,13 +154,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.log(u ? `New password: ${pw}\nSign in with it, then choose your own under "Change password".` : `Write the username after --new-password. This shop has: ${db.all('SELECT username FROM users').map((x) => x.username).join(', ') || 'nobody yet'}`);
     process.exit(u ? 0 : 1);
   }
-  const setupCode = local ? '' : process.env.SETUP_CODE || randomBytes(4).toString('hex');
-  const { server, db } = createApp({ dir, setupCode, https: process.env.HTTPS_PROXY_MODE === '1' });
+  const https = process.env.HTTPS_PROXY_MODE === '1', setupCode = local ? '' : process.env.SETUP_CODE || randomBytes(4).toString('hex');
+  const { server, db } = createApp({ dir, setupCode, https });
   if (demo && !db.get('SELECT 1 FROM users')) { console.log('Preparing sample data...'); (await import('./lib/demo.js')).seed(db); }
   server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `The app is already running. Open http://localhost:${port}` : e); process.exit(1); });
   server.listen(port, host, () => {
     console.log(`\n  Ready. Open http://localhost:${port}\n`);
-    if (!local) for (const a of Object.values(networkInterfaces()).flat()) if (a.family === 'IPv4' && !a.internal) console.log(`  From another device on this network: http://${a.address}:${port}`);
+    if (!local && !https) for (const a of Object.values(networkInterfaces()).flat()) if (a.family === 'IPv4' && !a.internal) console.log(`  From another device on this network: http://${a.address}:${port}`);
     if (demo) console.log('  Sample shop. Sign in as: owner / demo1234\n');
     if (setupCode && !db.get('SELECT 1 FROM users')) console.log(`  First-time setup code: ${setupCode}\n`);
   });

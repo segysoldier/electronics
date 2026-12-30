@@ -4,7 +4,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Link } from '@astryxdesign/core/Link';
 import { TabList, Tab } from '@astryxdesign/core/TabList';
 import { api, dmy, money, put, qty, shift, STATES, useLoad } from '../lib.js';
-import { DataTable, Figures, FormDialog, Loading, Page, Panel, useMe, useWhatsApp } from '../ui.jsx';
+import { DataTable, Figures, FormDialog, Loading, Page, Panel, RowButton, useMe, useWhatsApp } from '../ui.jsx';
 
 export const customerFields = (limits) => [
   { name: 'name', label: 'Name', required: true, focus: true }, { name: 'phone', label: 'Mobile number', type: 'tel', hint: 'Needed for udhaar and WhatsApp' }, { name: 'address', label: 'Address', wide: true },
@@ -25,7 +25,7 @@ function List() {
     {due && <TabList value={tab} onChange={setTab} hasDivider><Tab value="due" label="Who owes money" /><Tab value="all" label="All customers" /></TabList>}
     <Panel>{tab === 'due' && due ? <DataTable key="due" rows={due} file="udhaar" empty="Nobody owes you money" columns={[name, { key: 'phone', label: 'Mobile' }, { key: 'balance', label: 'Owes', money: true }, { key: 'overdue', label: 'Overdue', money: true, render: (r) => <span className={`num ${r.overdue ? 'owed' : ''}`}>{money(r.overdue)}</span> }, { key: 'next_due', label: 'Due on', date: true },
         { key: 'promise', label: 'Promise', width: 150, text: (r) => r.promise ? dmy(r.promise.date) : '', render: (r) => r.promise ? <Badge variant={r.promise.status === 'broken' ? 'error' : 'info'} label={`${r.promise.status === 'broken' ? 'Missed ' : ''}${dmy(r.promise.date)}`} /> : '-' }, { key: 'last_paid', label: 'Last paid', date: true },
-        { key: 'actions', label: '', width: 110, render: (r) => r.phone && <Button size="sm" label="Remind" onClick={() => whatsapp({ kind: 'reminder', customer_id: r.id, me })} /> }]} />
+        { key: 'actions', label: '', width: 110, render: (r) => r.phone && <RowButton label="Remind" of={r.name} onClick={() => whatsapp({ kind: 'reminder', customer_id: r.id, me })} /> }]} />
       : all ? <DataTable key="all" rows={all} file="customers" empty="No customers yet" columns={[name, { key: 'phone', label: 'Mobile' }, { key: 'address', label: 'Address', grow: 2 }, { key: 'balance', label: 'Balance', money: true }, { key: 'credit_limit', label: 'Udhaar limit', money: true }, { key: 'last_sale', label: 'Last bought', date: true }]} /> : <Loading error={error} />}</Panel>
     {add && <FormDialog title="New customer" fields={customerFields(me.can('credit'))} onClose={() => setAdd(false)} onSubmit={async (f) => { await api('/customers', f); reload(); again(); }} />}
   </Page>;

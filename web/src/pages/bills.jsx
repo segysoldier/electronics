@@ -6,7 +6,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { api, dmy, money, qty, STATES, useLoad, words } from '../lib.js';
-import { DataTable, FormDialog, Loading, Page, Panel, useMe, useRange, useWhatsApp } from '../ui.jsx';
+import { DataTable, FormDialog, Loading, Page, Panel, RowButton, useMe, useRange, useWhatsApp } from '../ui.jsx';
 
 const COLS = [
   { key: 'no', label: 'Bill', width: 150, render: (r) => <Link href={`#/bill/${r.id}`}>{r.no}</Link> }, { key: 'date', label: 'Date', date: true }, { key: 'customer', label: 'Customer', grow: 2, width: 160 }, { key: 'items', label: 'Items', num: true, width: 70 },
@@ -42,7 +42,7 @@ export function Bill({ id, q }) {
       </div></div>
       <div className="two a4" style={{ marginTop: 40 }}><span>Customer signature</span><span>For {shop.name}</span></div>
     </article>
-    {d.returns.length > 0 && <Panel title="Goods returned"><DataTable search={false} rows={d.returns} columns={[{ key: 'no', label: 'Credit note', width: 150 }, { key: 'date', label: 'Date', date: true }, { key: 'reason', label: 'Reason', grow: 2 }, { key: 'total', label: 'Amount', money: true }, { key: 'actions', label: '', width: 120, render: (r) => <Button size="sm" label="Credit note" onClick={() => { setNote(r.id); scrollTo(0, 0); document.querySelector('.page')?.scrollIntoView(); }} /> }]} /></Panel>}
+    {d.returns.length > 0 && <Panel title="Goods returned"><DataTable search={false} rows={d.returns} columns={[{ key: 'no', label: 'Credit note', width: 150 }, { key: 'date', label: 'Date', date: true }, { key: 'reason', label: 'Reason', grow: 2 }, { key: 'total', label: 'Amount', money: true }, { key: 'actions', label: '', width: 120, render: (r) => <RowButton label="Credit note" of={r.no} onClick={() => { setNote(r.id); scrollTo(0, 0); document.querySelector('.page')?.scrollIntoView(); }} /> }]} /></Panel>}
     {back && <ReturnGoods title="Take goods back" items={d.items.map((i) => ({ id: i.id, name: i.name, unit: i.unit, max: i.qty - i.returned, serials: i.track_serial ? i.serials.filter((x) => !i.back?.includes(x)) : null }))} onClose={() => setBack(false)} onDone={reload}
       fields={[{ name: 'reason', label: 'Reason', required: true, wide: true }, { name: 'refund_mode', label: 'Give the money back by', type: 'select', required: true, value: c ? 'adjust' : 'cash', options: c ? [{ value: 'adjust', label: 'Reduce udhaar / keep as credit' }, ...REFUND] : REFUND, hint: c ? 'If they still owe you, that is cleared first' : undefined }]}
       send={(items, f) => api('/sales/return', { sale_id: s.id, items, ...f })} />}

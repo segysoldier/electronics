@@ -8,7 +8,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { VStack } from '@astryxdesign/core/VStack';
 import { api, money, put, shift, useLoad } from '../lib.js';
-import { DataTable, FormDialog, Loading, openWhatsApp, Page, Panel, useAction, useMe } from '../ui.jsx';
+import { DataTable, FormDialog, Loading, openWhatsApp, Page, Panel, RowButton, useAction, useMe } from '../ui.jsx';
 
 const KIND = { invoice: 'Bill', payment: 'Payment receipt', reminder: 'Udhaar reminder', offer: 'Offer', warranty: 'Warranty update' }, STATUS = { ready: ['warning', 'Waiting to send'], opened: ['success', 'Opened in WhatsApp'], sending: ['info', 'Sending'], sent: ['info', 'Sent'], delivered: ['success', 'Delivered'], read: ['success', 'Read'], failed: ['error', 'Failed'] };
 export function Marketing() {
@@ -22,7 +22,7 @@ export function Marketing() {
       <TextArea label="Offer" width="100%" value={offer} onChange={setOffer} rows={3} placeholder="Diwali offer: 15% off all LED panels till Sunday" description="The customer's name, your shop name and how to opt out are added for you. If someone replies STOP on your phone, open that customer and untick offers." />
       <HStack hAlign="end" vAlign="center" gap={3}><span className="muted">{list?.length ?? 0} customers will get this</span><Button variant="primary" label="Prepare messages" isDisabled={!offer.trim() || !list?.length} onClick={() => act(() => api('/campaign', { type: who === 'all' || who === 'category' ? who : 'group', group: who, category_id: cat, offer }), (r) => { setOffer(''); return `${r.count} messages ${r.sending ? 'are being sent' : 'ready below'}`; })} /></HStack></VStack></Panel>
     <Panel title="Messages">{data ? <DataTable rows={data} empty="No messages yet" columns={[{ key: 'name', label: 'Customer' }, { key: 'kind', label: 'Type', render: (m) => KIND[m.kind] }, { key: 'text', label: 'Message', grow: 4, width: 260 }, { key: 'status', label: 'Status', text: (m) => STATUS[m.status][1], render: (m) => <span title={m.error}><Badge variant={STATUS[m.status][0]} label={STATUS[m.status][1]} />{m.error && <div className="owed">{m.error}</div>}</span> }, { key: 'created_at', label: 'Date', date: true },
-      { key: 'actions', label: '', width: 170, render: (m) => ['ready', 'failed'].includes(m.status) && <HStack gap={1}><Button size="sm" label="Send" onClick={() => openWhatsApp(run, me.whatsapp.includes(m.kind), `/messages/${m.id}/send`, {}).then(reload)} /><Button size="sm" variant="ghost" label="Delete" onClick={() => act(() => api(`/messages/${m.id}`, null, 'DELETE'))} /></HStack> }]} /> : <Loading error={error} />}</Panel>
+      { key: 'actions', label: '', width: 170, render: (m) => ['ready', 'failed'].includes(m.status) && <HStack gap={1}><RowButton label="Send" of={m.name} onClick={() => openWhatsApp(run, me.whatsapp.includes(m.kind), `/messages/${m.id}/send`, {}).then(reload)} /><RowButton variant="ghost" label="Delete" of={m.name} onClick={() => act(() => api(`/messages/${m.id}`, null, 'DELETE'))} /></HStack> }]} /> : <Loading error={error} />}</Panel>
   </Page>;
 }
 

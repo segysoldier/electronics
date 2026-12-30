@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+let lost = null; // a save whose answer never arrived; sending the same thing again reuses its id, so it cannot be saved twice
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
 export async function api(path, body, method = body ? 'POST' : 'GET') {
-  let r;
+  let r; const same = method + path + JSON.stringify(body), id = lost?.same === same ? lost.id : newId();
   try {
-    r = await fetch('/api' + path, { method, ...(method === 'GET' || method === 'DELETE' ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) }) });
-  } catch { throw new Error('Cannot reach the shop server. Check that it is running.'); }
+    r = await fetch('/api' + path, { method, ...(method === 'GET' || method === 'DELETE' ? {} : { headers: { 'content-type': 'application/json', 'x-request-id': id }, body: JSON.stringify(body ?? {}) }) });
+    if (lost?.id === id) lost = null;
+  } catch { if (method !== 'GET') lost = { same, id }; throw new Error('Cannot reach the shop server. Check that it is running, then press save again. It will not be saved twice.'); }
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && !['/login', '/me'].includes(path)) location.reload();
   if (!r.ok) throw Object.assign(new Error(data.error ?? 'Something went wrong'), { status: r.status });
@@ -38,7 +41,7 @@ export const shift = (s, n) => { const [y, m, d] = s.split('-').map(Number); ret
 
 export function download(name, rows, columns) {
   const cell = (v) => { let s = String(v ?? ''); if (/^[=+@\t\r]|^-(?![\d.]+$)/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s; };
-  const csv = [columns.map((c) => cell(c.label)), ...rows.map((r) => columns.map((c) => cell(c.money ? (r[c.key] ?? 0) / 100 : r[c.key])))].map((r) => r.join(',')).join('\r\n');
+  const csv = [columns.map((c) => cell(c.label)), ...rows.map((r) => columns.map((c) => cell(c.text ? c.text(r) : c.money ? (r[c.key] ?? 0) / 100 : r[c.key])))].map((r) => r.join(',')).join('\r\n');
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })), download: name + '.csv' });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

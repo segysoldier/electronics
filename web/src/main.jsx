@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from 'react';
+import { Component, StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Theme } from '@astryxdesign/core/theme';
 import { LayerProvider } from '@astryxdesign/core/Layer';
@@ -27,10 +27,17 @@ import { Settings } from './pages/settings.jsx';
 // path, label, icon, page, who may see it (any of these permissions)
 const NAV = [
   ['Counter', [['', 'Dashboard', LayoutDashboard, Dashboard], ['sell', 'New bill', ScanBarcode, Sell, ['sell']], ['bills', 'Bills & returns', ReceiptText, Bills, ['sell', 'finance']], ['customers', 'Customers & udhaar', Users, Customers, ['customers']], ['warranty', 'Warranty claims', ShieldCheck, Warranty, ['claims']]]],
-  ['Stock', [['products', 'Products', Package, Products], ['stock', 'Stock & counting', Boxes, Stock, ['stock', 'sell']], ['purchases', 'Purchases', Truck, Purchases, ['receive']], ['suppliers', 'Suppliers', IndianRupee, Suppliers, ['purchases']], ['cameras', 'CCTV check', Cctv, Cameras, ['cctv']]]],
+  ['Stock', [['products', 'Products', Package, Products], ['stock', 'Stock & counting', Boxes, Stock, ['stock', 'sell']], ['purchases', 'Purchases', Truck, Purchases, ['receive', 'purchases']], ['suppliers', 'Suppliers', IndianRupee, Suppliers, ['purchases']], ['cameras', 'CCTV check', Cctv, Cameras, ['cctv']]]],
   ['Business', [['accounts', 'Accounts & GST', BookOpen, Accounts, ['finance']], ['insights', 'Insights', BarChart3, Insights, ['insights']], ['schemes', 'Schemes', Tag, Schemes, ['marketing']], ['messages', 'WhatsApp', MessageCircle, Marketing, ['marketing']], ['settings', 'Settings', Cog, Settings, ['settings']]]],
 ];
 const read = () => { const [path, q = ''] = location.hash.replace(/^#\/?/, '').split('?'); const [page = '', id] = path.split('/'); return { page, id, q: Object.fromEntries(new URLSearchParams(q)) }; };
+
+// One broken page must not take the whole till down
+class Guard extends Component {
+  state = {};
+  static getDerivedStateFromError = () => ({ broken: true });
+  render() { return this.state.broken ? <div className="page"><Banner status="error" title="This page had a problem" description="Nothing that was saved is lost. Press F5 to load it again." /></div> : this.props.children; }
+}
 
 function App() {
   const [status, setStatus] = useState(null), [me, setMe] = useState(null), [error, setError] = useState(''), [at, setAt] = useState(read);
@@ -42,11 +49,11 @@ function App() {
   const may = (need) => !need || me.user.perms.includes('*') || need.some((p) => me.user.perms.includes(p));
   const all = NAV.flatMap(([, items]) => items), here = all.find(([p]) => p === at.page), View = at.page === 'bill' ? Bill : here && may(here[4]) ? here[3] : null;
   const nav = <SideNav collapsible header={<SideNavHeading heading={me.shop.name || 'My shop'} subheading={`${me.user.name}, ${me.user.role_label}`} icon={<img src="/icon.svg" alt="" width="32" height="32" />} headingHref="#/" />}
-    footer={<SideNavItem label="Sign out" icon={LogOut} onClick={async () => { await api('/logout', {}).catch(() => {}); location.hash = ''; location.reload(); }} />}>
+    footer={<SideNavItem label="Sign out" icon={LogOut} onClick={async () => { sessionStorage.clear(); await api('/logout', {}).catch(() => {}); location.hash = ''; location.reload(); }} />}>
     {NAV.map(([title, items]) => { const seen = items.filter((i) => may(i[4])); return seen.length > 0 && <SideNavSection key={title} title={title}>{seen.map(([p, label, icon]) => <SideNavItem key={p} label={label} icon={icon} href={`#/${p}`} isSelected={at.page === p || (p === 'bills' && at.page === 'bill')} />)}</SideNavSection>; })}
   </SideNav>;
   return <Me.Provider value={{ ...me, reload: load }}><AppShell sideNav={nav} variant="elevated" banner={status.demo ? <Banner container="section" status="info" title="Sample shop. Everything here is made up, so try anything." /> : undefined}>
-    {View ? <View key={at.page + (at.id ?? '')} id={at.id} q={at.q} /> : <div className="page"><Banner status="warning" title="You do not have access to this page" description="Ask the owner to change your role if you need it." /></div>}
+    {View ? <Guard key={at.page + (at.id ?? '')}><View id={at.id} q={at.q} /></Guard> : <div className="page"><Banner status="warning" title="You do not have access to this page" description="Ask the owner to change your role if you need it." /></div>}
   </AppShell></Me.Provider>;
 }
 createRoot(document.getElementById('root')).render(<StrictMode><Theme theme={shopTheme}><LayerProvider><App /></LayerProvider></Theme></StrictMode>);

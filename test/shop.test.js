@@ -212,6 +212,24 @@ test('camera events: matched to a bill, otherwise an alert', () => {
   cctv.review(ctx, 2, { review: 'Demo piece moved' }); assert.equal(db.val('SELECT status FROM cctv_events WHERE id=2'), 'cleared');
 });
 
+test('one bill covers each product on it, but not more pieces than it lists', () => {
+  const { db, ctx, add } = setup(), a = add({ name: 'A', price: 1000, opening: 9 }), b = add({ name: 'B', price: 1000, opening: 9 }), cam = cctv.saveCamera(ctx, { name: 'Door' }).id;
+  sales.createSale(ctx, { items: [{ product_id: a, qty: 2 }, { product_id: b, qty: 1 }], payments: [{ mode: 'cash', amount: 3000 }] });
+  const see = (product_id) => cctv.addEvent(ctx, { camera_id: cam, dir: 'out', product_id }, '/unused').status;
+  assert.deepEqual([see(a), see(a), see(b), see(null), see(b)], ['matched', 'matched', 'matched', 'matched', 'checking']);
+});
+test('a count is refused if the stock moved while counting', () => {
+  const { ctx, add, p } = setup(), a = add({ name: 'A', price: 1000, opening: 9 });
+  sales.createSale(ctx, { items: [{ product_id: a, qty: 1 }], payments: [{ mode: 'cash', amount: 1000 }] });
+  assert.throws(() => stock.count(ctx, { rows: [{ product_id: a, counted: 9, seen: 9 }] }), /while you were counting/); assert.equal(p(a).available, 8);
+});
+test('goods sent back at a different price than the average show the gap in profit', () => {
+  const { db, ctx, add, supplier } = setup(), a = add({ name: 'A', price: 50000, cost: 10000, opening: 10 }), s = supplier();
+  const id = buy.createPurchase(ctx, { supplier_id: s, receive: true, items: [{ product_id: a, qty: 10, cost: 20000 }] }).id;
+  buy.returnPurchase(ctx, id, { reason: 'x', items: [{ item_id: db.val('SELECT id FROM purchase_items'), qty: 10 }] });
+  assert.equal(money.supplierBalance(db, s), 0); assert.equal(reports.pnl(db, day(), day()).stock_loss, -50000);
+});
+
 test('data survives closing and opening the file again', () => {
   const file = join(mkdtempSync(join(tmpdir(), 'erp-')), 's.db'); let db = openDb(file);
   db.insert('suppliers', { name: 'S', created_at: now() }); db.raw.close(); db = openDb(file);

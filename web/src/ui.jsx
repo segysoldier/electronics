@@ -141,9 +141,10 @@ export function useRange(preset = 'month') {
 // WhatsApp opens in a new tab with the text ready; with the official API it is sent straight away
 export function useWhatsApp() {
   const run = useAction();
-  return async (body) => {
-    const { whatsapp } = body.me ?? {}, tab = whatsapp ? null : window.open('', '_blank'); if (tab) tab.opener = null;
-    const { me, ...rest } = body, r = await run(() => api('/messages', rest), (x) => x.status === 'sent' ? 'Sent on WhatsApp' : x.status === 'failed' ? `Not sent: ${x.error}` : 'WhatsApp opened. Press send there.');
-    if (r?.link && r.status === 'link' && tab) tab.location = r.link; else tab?.close();
-  };
+  return ({ me, ...body }) => openWhatsApp(run, me.whatsapp, '/messages', body);
+}
+export async function openWhatsApp(run, automatic, path, body) {
+  const tab = automatic ? null : window.open('', '_blank'); if (tab) tab.opener = null; // opened first, or the browser blocks it
+  const r = await run(() => api(path, body), (x) => x.status === 'sent' ? 'Sent on WhatsApp' : x.status === 'failed' ? `Not sent: ${x.error}` : 'WhatsApp opened. Press send there.');
+  if (r?.link && r.status === 'link' && tab) tab.location = r.link; else tab?.close();
 }

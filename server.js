@@ -9,9 +9,9 @@ import { gzipSync } from 'node:zlib';
 import { openDb, shop } from './lib/db.js';
 import { AppError, fail, day, now, addDays } from './lib/util.js';
 import { ROUTES } from './lib/api.js';
-import { can, login, sessionUser, endSession, saveUser, startSession } from './lib/auth.js';
+import { can, login, sessionUser, endSession, saveUser, setPassword, startSession } from './lib/auth.js';
 import { addEvent, reconcile, cleanImages, imageType } from './lib/cctv.js';
-import { dailyReminders, unstick } from './lib/whatsapp.js';
+import { dailyReminders, signed, unstick, webhook } from './lib/whatsapp.js';
 
 const ROOT = dirname(fileURLToPath(import.meta.url)), PUBLIC = join(ROOT, 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.json': 'application/json' };
@@ -22,16 +22,21 @@ const HEADERS = {
 };
 const MAX_BODY = 3e6;
 
-async function readBody(req) {
+async function readRaw(req) {
   if (!/^application\/json/.test(req.headers['content-type'] ?? '')) fail('Send JSON', 415);
   const chunks = []; let size = 0;
   for await (const c of req) { if ((size += c.length) > MAX_BODY) fail('That is too large', 413); chunks.push(c); }
-  try { const b = JSON.parse(Buffer.concat(chunks).toString() || '{}'); if (b && typeof b === 'object' && !Array.isArray(b)) return b; } catch { /* falls through */ }
+  return Buffer.concat(chunks);
+}
+function parse(raw) {
+  try { const b = JSON.parse(raw.toString() || '{}'); if (b && typeof b === 'object' && !Array.isArray(b)) return b; } catch { /* falls through */ }
   fail('The request was not understood');
 }
+const readBody = async (req) => parse(await readRaw(req));
 const cookie = (req) => /(?:^|;\s*)sid=([a-f0-9]{64})/.exec(req.headers.cookie ?? '')?.[1];
 
 export function createApp({ dir, setupCode = '', https = false }) {
+  const SENT = https ? { ...HEADERS, 'strict-transport-security': 'max-age=31536000' } : HEADERS;
   mkdirSync(dir, { recursive: true });
   const db = openDb(join(dir, 'shop.db')), files = new Map();
   unstick(db);
@@ -47,8 +52,8 @@ export function createApp({ dir, setupCode = '', https = false }) {
   };
   const send = (res, status, data, headers = {}) => {
     const image = data?.$image;
-    if (image) { res.writeHead(status, { ...HEADERS, 'content-type': imageType(image), 'cache-control': 'no-store' }); return res.end(image); }
-    res.writeHead(status, { ...HEADERS, 'content-type': 'application/json', 'cache-control': 'no-store', ...headers }); res.end(JSON.stringify(data ?? { ok: true }));
+    if (image) { res.writeHead(status, { ...SENT, 'content-type': imageType(image), 'cache-control': 'no-store' }); return res.end(image); }
+    res.writeHead(status, { ...SENT, 'content-type': 'application/json', 'cache-control': 'no-store', ...headers }); res.end(JSON.stringify(data ?? { ok: true }));
   };
 
   async function api(req, res, url) {
@@ -69,11 +74,17 @@ export function createApp({ dir, setupCode = '', https = false }) {
       limit(req, 120); const cam = db.get('SELECT id FROM cameras WHERE key=? AND active=1', String(req.headers['x-camera-key'] ?? '')) ?? fail('Camera key is wrong', 401);
       return send(res, 200, addEvent({ db, user: null }, { ...(await readBody(req)), camera_id: cam.id }, join(dir, 'cctv')));
     }
+    if (path === '/whatsapp-webhook') { // delivery reports and opt-outs, straight from WhatsApp
+      const c = db.setting('whatsapp', {});
+      if (write) { const raw = await readRaw(req); if (!c.app_secret || !signed(c.app_secret, raw, req.headers['x-hub-signature-256'])) fail('Not allowed', 403); webhook(db, parse(raw)); return send(res, 200); }
+      if (!c.verify || q['hub.verify_token'] !== c.verify) fail('Not allowed', 403);
+      res.writeHead(200, { ...SENT, 'content-type': 'text/plain' }); return res.end(q['hub.challenge']);
+    }
     const user = sessionUser(db, cookie(req)) || fail('Please sign in', 401);
     if (path === '/backup') {
       if (user.role !== 'owner') fail('Only the owner can download a backup', 403);
       const file = backup(db, dir, 'download');
-      res.writeHead(200, { ...HEADERS, 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="shop-${day()}.db"`, 'content-length': statSync(file).size });
+      res.writeHead(200, { ...SENT, 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="shop-${day()}.db"`, 'content-length': statSync(file).size });
       return pipeline(createReadStream(file), res, () => unlinkSync(file));
     }
     const img = /^\/cctv-image\/([a-f0-9]{24}\.(?:jpg|png))$/.exec(path);
@@ -85,7 +96,7 @@ export function createApp({ dir, setupCode = '', https = false }) {
       const body = write && req.method !== 'DELETE' ? await readBody(req) : {};
       const run = () => r.fn({ db, user, q, p: m.groups ?? {}, body, dir });
       if (!write || path === '/sales/quote') return send(res, 200, await run());
-      const log = (out) => db.insert('audit', { at: now(), user_id: user.id, action: `${req.method} ${path}${out?.id ? ` → ${out.id}` : ''}` });
+      const log = (out) => db.insert('audit', { at: now(), user_id: user.id, action: `${req.method} ${path}${out?.id ? ` → ${out.id}` : ''}${out?.note ? ` · ${out.note}` : ''}` });
       const once = /^[a-f0-9]{32}$/.exec(req.headers['x-request-id'] ?? '')?.[0], key = once && `${user.id}:${req.method} ${path}:${once}`;
       const before = key && db.val('SELECT reply FROM requests WHERE key=?', key);
       if (before) return send(res, 200, JSON.parse(before));
@@ -101,10 +112,10 @@ export function createApp({ dir, setupCode = '', https = false }) {
   function page(req, res, url) {
     let f = resolve(PUBLIC, '.' + decodeURIComponent(url.pathname));
     if (!f.startsWith(PUBLIC + sep) || !existsSync(f) || !statSync(f).isFile()) f = join(PUBLIC, extname(url.pathname) ? 'missing' : 'index.html');
-    if (!existsSync(f)) { res.writeHead(404, HEADERS); return res.end('Not found'); }
+    if (!existsSync(f)) { res.writeHead(404, SENT); return res.end('Not found'); }
     if (!files.has(f)) { const raw = readFileSync(f); files.set(f, { raw, gz: /\.(js|css|html|svg)$/.test(f) ? gzipSync(raw) : null }); }
     const { raw, gz } = files.get(f), zip = gz && /\bgzip\b/.test(req.headers['accept-encoding'] ?? '');
-    res.writeHead(200, { ...HEADERS, 'content-type': TYPES[extname(f)] ?? 'application/octet-stream', 'cache-control': f.includes(`${sep}assets${sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache', vary: 'accept-encoding', ...(zip ? { 'content-encoding': 'gzip' } : {}) });
+    res.writeHead(200, { ...SENT, 'content-type': TYPES[extname(f)] ?? 'application/octet-stream', 'cache-control': f.includes(`${sep}assets${sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache', vary: 'accept-encoding', ...(zip ? { 'content-encoding': 'gzip' } : {}) });
     res.end(req.method === 'HEAD' ? undefined : zip ? gz : raw);
   }
   const server = createServer(async (req, res) => {
@@ -133,10 +144,16 @@ export function backup(db, dir, name = day()) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const demo = process.argv.includes('--demo');
+  const demo = process.argv.includes('--demo'), lost = process.argv.indexOf('--new-password');
   const host = process.env.HOST || '127.0.0.1', port = Number(process.env.PORT) || (demo ? 4100 : 4000), local = ['127.0.0.1', 'localhost', '::1'].includes(host);
   const dir = resolve(process.env.DATA_DIR || join(ROOT, 'data'), demo ? 'demo' : '');
   if (demo && !local) { console.error('The demo has a known password, so it only runs on this computer.'); process.exit(1); }
+  if (lost > 0) { // for an owner who forgot theirs; whoever can run this can already read the data
+    const db = openDb(join(dir, 'shop.db')), u = db.get('SELECT id FROM users WHERE username=?', process.argv[lost + 1] ?? ''), pw = randomBytes(9).toString('base64url');
+    if (u) setPassword(db, u.id, pw);
+    console.log(u ? `New password: ${pw}\nSign in with it, then choose your own under "Change password".` : `Write the username after --new-password. This shop has: ${db.all('SELECT username FROM users').map((x) => x.username).join(', ') || 'nobody yet'}`);
+    process.exit(u ? 0 : 1);
+  }
   const setupCode = local ? '' : process.env.SETUP_CODE || randomBytes(4).toString('hex');
   const { server, db } = createApp({ dir, setupCode, https: process.env.HTTPS_PROXY_MODE === '1' });
   if (demo && !db.get('SELECT 1 FROM users')) { console.log('Preparing sample data...'); (await import('./lib/demo.js')).seed(db); }

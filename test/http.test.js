@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHmac } from 'node:crypto';
 import { createApp } from '../server.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'erp-')), { server, db } = createApp({ dir, setupCode: 'abc123' });
@@ -76,6 +77,23 @@ test('cameras need their key, and only the owner sees it', async () => {
 test('a saved WhatsApp token is never sent back', async () => {
   await ok('owner', 'PUT', '/settings/whatsapp', { phone_id: '123', token: 'very-secret-token', templates: {} });
   assert.doesNotMatch(JSON.stringify(await ok('owner', 'GET', '/settings')), /very-secret/);
+});
+test('WhatsApp reports are believed only when signed', async () => {
+  const put = (b) => ok('owner', 'PUT', '/settings/whatsapp', { phone_id: '123', templates: { reminder: 'due' }, ...b }), body = JSON.stringify({ entry: [] });
+  const post = (key) => fetch(base + '/whatsapp-webhook', { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-hub-signature-256': 'sha256=' + createHmac('sha256', key).update(body).digest('hex') } });
+  assert.equal((await post('')).status, 403); await put({ app_secret: 'app-very-secret' });
+  assert.equal((await post('guess')).status, 403); assert.equal((await post('app-very-secret')).status, 200);
+  const { whatsapp } = await ok('owner', 'GET', '/settings'); assert.doesNotMatch(JSON.stringify(whatsapp), /very-secret/);
+  assert.equal((await call('x', 'GET', '/whatsapp-webhook?hub.verify_token=bad&hub.challenge=5')).status, 403);
+  assert.equal((await ok('x', 'GET', `/whatsapp-webhook?hub.verify_token=${whatsapp.verify}&hub.challenge=57`)), 57);
+  assert.deepEqual((await ok('owner', 'GET', '/me')).whatsapp, ['reminder']);
+});
+test('people change their own password, and a price change is written down', async () => {
+  assert.equal((await call('warehouse', 'PUT', '/me/password', { old: 'nope-nope', password: 'brand-new-1' })).status, 400);
+  await ok('warehouse', 'PUT', '/me/password', { old: 'long-enough', password: 'brand-new-1' }); assert.equal((await call('warehouse', 'GET', '/me')).status, 401);
+  const p = (await ok('owner', 'GET', '/products?q=Secret'))[0]; await ok('manager', 'PUT', `/products/${p.id}`, { ...p, active: true, price: 190000 });
+  assert.match((await ok('owner', 'GET', '/audit'))[0].action, /price ₹2,000 to ₹1,900$/);
+  assert.ok(!('phone' in ((await ok('manager', 'POST', '/reservations', { customer_id: 1, product_id: p.id, qty: 1 })) && (await ok('inventory', 'GET', '/reservations'))[0])));
 });
 test('owner can download a backup that opens', async () => {
   const r = await fetch(base + '/backup', { headers: { cookie: jar.owner } }), b = Buffer.from(await r.arrayBuffer());

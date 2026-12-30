@@ -7,7 +7,16 @@ Billing, stock, purchases, udhaar, accounts, GST, WhatsApp, warranty, CCTV check
 1. Double-click **start-demo.bat** to try a sample shop. Sign in with `owner` and `demo1234`.
 2. Double-click **start.bat** for your real shop. The first time, it asks for the shop name and a password for the owner.
 
+3. Use **start-network.bat** instead of start.bat when other computers and phones in the shop should use it too.
+
 Keep the black window open while you work. The app needs [Node.js](https://nodejs.org) 22.13 or newer, and `start.bat` offers to install it. The sample shop and your real shop are kept apart.
+
+## Other computers and phones in the shop
+
+Start the app with **start-network.bat** on the main computer. The window shows an address like `http://192.168.1.5:4000`. Open that on any device on the same Wi-Fi and sign in. If you have not set up your shop yet, the window also shows a setup code to type in.
+
+- If Windows asks, allow Node.js on **private** networks only.
+- What is sent over the Wi-Fi is not encrypted here, so keep the Wi-Fi password to staff and do not use it on a guest network. To use the app outside the shop, put it online with HTTPS as described below.
 
 ## First day
 
@@ -25,6 +34,16 @@ Keep the black window open while you work. The app needs [Node.js](https://nodej
 | Accountant | accounts, GST, expenses, purchases, customers |
 | Warehouse Staff | receiving goods, counting, CCTV. Never sees purchase prices |
 
+Each person can change their own password from the menu. If the owner forgets theirs, open a command window in this folder and run `node server.js --new-password USERNAME`. It prints a new one.
+
+## GST
+
+- The app is made for a shop with a regular GST registration. It does not make the bill of supply that the composition scheme needs. Without a GSTIN it warns you on the bill.
+- Prices you enter for sale include GST. Purchase prices are before GST.
+- A sales return makes a credit note you can print. It reduces the GST for the day of the return.
+- **Accounts & GST > GST** has the totals by rate, the HSN summary and the bill register for your CA. It does not file returns, and it does not make e-invoices or e-way bills.
+- After filing, set **Settings > Rules > Books closed up to**, so nothing in that period can change.
+
 ## Backup and restore
 
 A copy is saved every day in `data/backups` and the last 30 are kept. They are on the same computer, so also use **Settings > Backup & activity > Download backup now** and keep that file somewhere else.
@@ -33,7 +52,9 @@ To restore: stop the app, move `data/shop.db`, `data/shop.db-wal` and `data/shop
 
 ## WhatsApp
 
-Without any setup, each message opens in WhatsApp and you press send. To send reminders by themselves you need a WhatsApp Business Platform account from Meta, a phone number for it and approved message templates. Enter them in **Settings > WhatsApp**. Meta charges for messages. Offers go only to customers who agreed to receive them.
+Without any setup, each message opens in WhatsApp and you press send. To send reminders by themselves you need a WhatsApp Business Platform account from Meta, a phone number for it and approved message templates. Enter them in **Settings > WhatsApp**. Kinds of message without a template name keep opening in WhatsApp. Meta charges for messages. Offers go only to customers who agreed to receive them.
+
+When the app is online you can also connect delivery reports in the same place. Messages then show as delivered, read or failed, and a customer who replies STOP gets no more offers.
 
 ## CCTV
 

@@ -84,7 +84,7 @@ export function Field({ f, value, set, all }) {
   const common = { label: f.label, description: f.hint, isRequired: f.required || undefined, width: '100%' };
   if (f.type === 'select') { const options = typeof f.options === 'function' ? f.options(all) : f.options; return <Selector {...common} options={options.map((o) => typeof o === 'string' ? { value: o, label: o[0].toUpperCase() + o.slice(1) } : o)} hasSearch={options.length > 12} {...(f.required ? { value: value || undefined } : { hasClear: true, value: value || null })} onChange={(v) => set(v ?? '')} />; }
   if (f.type === 'check') return <CheckboxInput label={f.label} description={f.hint} value={Boolean(value)} onChange={set} />;
-  if (f.type === 'date') return <DateInput {...common} value={value || undefined} onChange={(v) => set(v ?? '')} min={f.min} max={f.max} format="date_long" />;
+  if (f.type === 'date') return <DateInput {...common} value={value || undefined} onChange={(v) => set(v ?? '')} min={f.min} max={f.max} hasClear={!f.required} format="date_long" />;
   if (f.type === 'area') return <TextArea {...common} value={value ?? ''} onChange={(v) => set(v)} rows={f.rows ?? 3} />;
   if (f.type === 'product') return <ProductPick {...common} value={value || null} onChange={set} />;
   if (f.type === 'customer') return <CustomerPick {...common} value={value || null} onChange={set} />;
@@ -141,7 +141,7 @@ export function useRange(preset = 'month') {
 // WhatsApp opens in a new tab with the text ready; with the official API it is sent straight away
 export function useWhatsApp() {
   const run = useAction();
-  return ({ me, ...body }) => openWhatsApp(run, me.whatsapp, '/messages', body);
+  return ({ me, ...body }) => openWhatsApp(run, me.whatsapp.includes(body.kind), '/messages', body);
 }
 export async function openWhatsApp(run, automatic, path, body) {
   const tab = automatic ? null : window.open('', '_blank'); if (tab) tab.opener = null; // opened first, or the browser blocks it

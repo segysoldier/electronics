@@ -197,9 +197,26 @@ test('WhatsApp: consent, reminder gap, and the official API', async () => {
   assert.match((await wa.send(db, m)).link, /^https:\/\/wa\.me\/919876543210\?text=Namaste%20Ravi/);
   wa.saveWa(ctx, { phone_id: '123', token: 'secret', templates: { reminder: 'udhaar_reminder' } });
   assert.equal(wa.waStatus(db).token, undefined);
-  let sent; const ok = await wa.send(db, m, { fetcher: async (u, o) => { sent = { u, ...JSON.parse(o.body) }; return { ok: true }; } });
+  let sent; const ok = await wa.send(db, m, { fetcher: async (u, o) => { sent = { u, ...JSON.parse(o.body) }; return { ok: true, json: async () => ({ messages: [{ id: 'wamid.1' }] }) }; } });
   assert.equal(ok.status, 'sent'); assert.equal(sent.to, '919876543210'); assert.equal(sent.template.components[0].parameters[1].text, '₹1,000');
   await assert.rejects(wa.send(db, m), /already sent/);
+  assert.equal((await wa.send(db, wa.compose(db, { kind: 'reminder', customer_id: c }), { fetcher: async () => ({ ok: false, status: 400, json: async () => ({ error: { message: 'Template paused' } }) }) })).error, 'Template paused');
+  db.update('customers', c, { offers_ok: 1 });
+  const offer = wa.compose(db, { kind: 'offer', customer_id: c, offer: 'Sale' }); assert.equal((await wa.send(db, offer, { fetcher: () => assert.fail('no template, so it must not go to the API') })).status, 'link');
+  const report = (value) => wa.webhook(db, { entry: [{ changes: [{ value }] }] }), now = () => db.val('SELECT status FROM messages WHERE id=?', m);
+  report({ statuses: [{ id: 'wamid.1', status: 'read' }] }); report({ statuses: [{ id: 'wamid.1', status: 'delivered' }] }); assert.equal(now(), 'read');
+  report({ messages: [{ from: '919876543210', text: { body: 'please stop calling' } }] }); assert.equal(db.val('SELECT offers_ok FROM customers WHERE id=?', c), 1);
+  report({ messages: [{ from: '919876543210', text: { body: 'STOP' } }] }); assert.equal(db.val('SELECT offers_ok FROM customers WHERE id=?', c), 0);
+});
+
+test('nothing can be added or cancelled once the books are closed', () => {
+  const { db, ctx, add, customer } = setup(); const a = add({ name: 'A', price: 1000, opening: 9 }), c = customer(), old = addDays(day(), -40);
+  const pay = money.customerPayment(ctx, { customer_id: c, amount: 100, mode: 'cash', date: old });
+  db.set('shop', { locked_to: addDays(day(), -30) });
+  const items = [{ product_id: a, qty: 1 }], payments = [{ mode: 'cash', amount: 1000 }];
+  assert.throws(() => sales.createSale(ctx, { date: old, items, payments }), /books are closed/); assert.throws(() => money.voidMoney(ctx, pay.id, 'x'), /books are closed/);
+  assert.throws(() => money.expense(ctx, { category: 'Rent', amount: 5, mode: 'cash', date: addDays(day(), -30) }), /books are closed/);
+  sales.createSale(ctx, { items, payments }); sales.createSale(ctx, { date: addDays(day(), -29), items, payments });
 });
 
 test('camera events: matched to a bill, otherwise an alert', () => {

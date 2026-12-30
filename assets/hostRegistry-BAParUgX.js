@@ -1,0 +1,1 @@
+import{B as e,z as t}from"./touchEndMark-BFrmi_on.js";var n=t(e(`gestures/host`,1),()=>new WeakMap);export{n as t};

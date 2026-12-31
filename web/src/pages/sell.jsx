@@ -15,7 +15,7 @@ import { api, money, paise, pname, qty, rupee, shift, useLoad } from '../lib.js'
 import { asCustomer, CustomerPick, FormDialog, Modal, Page, useMe, useWhatsApp } from '../ui.jsx';
 import { customerFields } from './customers.jsx';
 
-const EMPTY = { lines: [], customer: null, discount: '', exchange: '', exchange_note: '', pay: [{ mode: 'cash', amount: '' }], due: '', note: '', reservation: null };
+const EMPTY = { lines: [], customer: null, discount: '', exchange: '', exchange_note: '', pay: [{ mode: 'cash', amount: '' }], due: '', note: '', reservation: null, seller: '' };
 const KEY = 'unfinished-bill';
 const saved = () => { try { return JSON.parse(sessionStorage.getItem(KEY)) ?? EMPTY; } catch { return EMPTY; } };
 const serials = (l) => l.serials.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
@@ -24,7 +24,7 @@ export function Sell({ q: query }) {
   const me = useMe(), whatsapp = useWhatsApp();
   const [b, setB] = useState(saved), [text, setText] = useState(''), [quote, setQuote] = useState(null), [problem, setProblem] = useState(''), [error, setError] = useState('');
   const [busy, setBusy] = useState(false), [done, setDone] = useState(null), [adding, setAdding] = useState(false), [ask, setAsk] = useState(false), n = useRef(0);
-  const { data: found, reload } = useLoad(`/products?limit=30&q=${encodeURIComponent(text)}`), { data: held } = useLoad(query.reservation ? '/reservations' : null);
+  const { data: found, reload } = useLoad(`/products?limit=30&q=${encodeURIComponent(text)}`), { data: sellers } = useLoad('/sellers'), { data: held } = useLoad(query.reservation ? '/reservations' : null);
   const set = (x) => setB((o) => ({ ...o, ...x })), line = (i, x) => setB((o) => ({ ...o, lines: o.lines.map((l, k) => k === i ? { ...l, ...x } : l) }));
   useEffect(() => { sessionStorage.setItem(KEY, JSON.stringify(b)); }, [b]);
   useEffect(() => { // open a bill from a reservation
@@ -42,7 +42,7 @@ export function Sell({ q: query }) {
     const code = text.trim(); if (!code) return;
     try { const r = await api(`/scan?code=${encodeURIComponent(code)}`), p = r.product ?? (found?.length === 1 ? found[0] : null); if (p) { add(p, r.serial); setText(''); } else setError(`No product has the code "${code}"`); } catch (e) { setError(e.message); }
   };
-  const body = () => ({ customer_id: b.customer ? Number(b.customer.id) : null, discount: paise(b.discount), reservation_id: b.reservation, note: b.note, due_date: b.due, exchange: { value: paise(b.exchange), note: b.exchange_note },
+  const body = () => ({ customer_id: b.customer ? Number(b.customer.id) : null, discount: paise(b.discount), reservation_id: b.reservation, staff_id: Number(b.seller) || null, note: b.note, due_date: b.due, exchange: { value: paise(b.exchange), note: b.exchange_note },
     items: b.lines.map((l) => ({ product_id: l.p.id, qty: Number(l.qty), unit: l.unit, price: paise(l.price), discount: paise(l.discount), serials: serials(l) })) });
   const key = JSON.stringify(body());
   useEffect(() => {
@@ -91,6 +91,7 @@ export function Sell({ q: query }) {
             {quote.below_cost.length > 0 && <Banner status="warning" title={`Below purchase price: ${quote.below_cost.join(', ')}`} />}
             {quote.over_limit && <Banner status="warning" title={quote.over_limit} />}
           </div>}
+          {sellers?.length > 0 && <Selector label="Sold by" value={b.seller || String(sellers.find((s) => s.user_id === me.user.id)?.id ?? '') || undefined} placeholder="Nobody in particular" options={sellers.map((s) => ({ value: String(s.id), label: s.name }))} onChange={(seller) => set({ seller })} />}
           <Heading level={3}>Payment</Heading>
           {b.pay.map((p, i) => <HStack key={i} gap={2} vAlign="end"><Selector label="Paid by" value={p.mode} width={130} options={me.modes.map((m) => ({ value: m, label: m === 'upi' ? 'UPI' : m[0].toUpperCase() + m.slice(1) }))} onChange={(mode) => set({ pay: b.pay.map((x, k) => k === i ? { ...x, mode } : x) })} /><TextInput label="Amount ₹" inputMode="decimal" placeholder={b.pay.length === 1 ? String(Math.max(0, total - exchange) / 100) : '0'} value={p.amount} onChange={(amount) => set({ pay: b.pay.map((x, k) => k === i ? { ...x, amount } : x) })} />{i > 0 && <Button label="Remove" variant="ghost" onClick={() => set({ pay: b.pay.filter((_, k) => k !== i) })} />}</HStack>)}
           <HStack gap={2} wrap="wrap"><Button size="sm" label="Split payment" onClick={() => set({ pay: [...b.pay.map((p, i) => i || p.amount ? p : { ...p, amount: '0' }), { mode: 'upi', amount: '' }] })} /><Button size="sm" label="All on udhaar" onClick={() => set({ pay: [{ mode: 'cash', amount: '0' }] })} /><Button size="sm" label="Paid in full" onClick={() => set({ pay: [{ mode: b.pay[0].mode, amount: '' }] })} /></HStack>

@@ -40,6 +40,11 @@ a.figure:hover { background: var(--color-background-muted); }
 .linklist li { border-top: 1px solid var(--color-border); padding-block: var(--spacing-2); display: flex; gap: var(--spacing-3); justify-content: space-between; align-items: center; font-size: .875rem; }
 .linklist li:first-child { border-top: 0; }
 
+.marks li { flex-wrap: wrap; }
+.days { overflow-x: auto; } .days table { border-collapse: collapse; font-size: .8125rem; font-variant-numeric: tabular-nums; } .days th { font-weight: 500; text-align: center; white-space: nowrap; } .days th:first-child { position: sticky; left: 0; background: var(--color-background-card); text-align: left; padding-right: var(--spacing-3); }
+.days td { min-width: 26px; height: 28px; text-align: center; border: 1px solid var(--color-border); } .days button { font: inherit; color: inherit; background: none; border: 0; border-radius: 4px; min-width: 26px; min-height: 28px; padding: 0; cursor: pointer; } .days button:hover, .days button[aria-pressed=true] { background: var(--live); color: var(--color-background-card); }
+.days .absent { color: var(--color-text-error, #b3261e); font-weight: 700; } .days .half { font-weight: 700; } .days .off, .days .leave { background: var(--color-background-muted); } .days .present { color: var(--earth); }
+
 .till { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 520px); gap: var(--spacing-5); align-items: start; }
 .pick { display: grid; grid-template-columns: 1fr auto auto; gap: var(--spacing-3); width: 100%; text-align: left; align-items: center; background: none; border: 0; border-top: 1px solid var(--color-border); padding: 10px var(--spacing-3); font: inherit; color: inherit; cursor: pointer; }
 .pick:hover, .pick:focus-visible { background: var(--color-background-muted); }

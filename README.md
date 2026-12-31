@@ -25,18 +25,30 @@ Start the app with **start-network.bat** on the main computer. The window shows 
 1. **Settings**: fill in the address, GSTIN and state. The state decides CGST and SGST or IGST.
 2. **Products > Import from Excel**: bring in your list with opening stock. Check the GST rates with your CA.
 3. **Suppliers** and **Customers**: add them with their old balances.
-4. **Settings > Staff**: give each person their own sign-in.
+4. **Settings > Sign-ins**: give each person who uses the computer their own sign-in.
+5. **Staff > People**: add everyone who works in the shop, with their salary and commission.
 
 | Role | Can use |
 |---|---|
 | Owner | everything |
-| Store Manager | everything except settings, staff and the backup download |
+| Store Manager | everything except settings, sign-ins, salaries and the backup download. Marks attendance |
 | Sales Executive | bills, customers, udhaar collection, warranty. Never sees purchase prices |
 | Inventory Manager | products, stock, purchases, CCTV, insights |
-| Accountant | accounts, GST, expenses, purchases, customers |
+| Accountant | accounts, GST, expenses, purchases, customers, attendance, making and paying salaries |
 | Warehouse Staff | receiving goods, counting, CCTV. Never sees purchase prices |
 
 Each person can change their own password from the menu. If the owner forgets theirs, open a command window in this folder and run `node server.js --new-password USERNAME`. It prints a new one.
+
+## Staff
+
+- **Attendance**: press *Everyone is present*, then change the ones who are not. Half days cut half a day's pay and absent days a full day's. Paid leave and days off are not cut. A day nobody marked counts as worked, and the Salary page warns you about it.
+- **Salary**: one day's pay is the monthly salary divided by the days in that month. After the month is over, make the salaries, then pay them. You can add a bonus or a cut with a reason, and print a slip.
+- **Advances**: give one from the person's page. It is taken off by itself, because the page always shows what is still due.
+- **Commission**: a percentage of the person's sales before GST, less goods brought back. A bill counts for the person chosen under *Sold by*, or for whoever's sign-in made it. A manager can change the seller on the bill.
+- Once a salary is made, attendance and sellers for that month are fixed. Cancel the salary to correct them.
+- Profit & loss counts a salary in the month it was earned. Do not also add it as an expense.
+- Only the owner can add people or change a salary. A manager sees staff payments in the cashbook without names.
+- The app does not work out PF, ESI, professional tax or TDS. Ask your CA if they apply to you.
 
 ## GST
 

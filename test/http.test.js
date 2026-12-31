@@ -48,9 +48,17 @@ test('each role reaches only its own pages', async () => {
   const may = {
     '/reports/pnl': ['manager', 'accountant'], '/cashbook': ['manager', 'accountant'], '/insights': ['manager', 'inventory'], '/suppliers': ['manager', 'inventory', 'accountant', 'warehouse'], '/customers': ['manager', 'sales', 'accountant'],
     '/sales': ['manager', 'sales', 'accountant'], '/messages': ['manager'], '/cctv': ['manager', 'inventory', 'warehouse'], '/settings': [], '/users': [], '/audit': [], '/backup': [],
+    '/attendance': ['manager', 'accountant'], '/staff': ['accountant'], '/salary': ['accountant'], '/sellers': ['manager', 'sales'],
   };
   for (const [path, who] of Object.entries(may)) for (const role of ROLES) assert.equal((await call(role, 'GET', path)).status, who.includes(role) ? 200 : 403, `${role} ${path}`);
   assert.equal((await call('manager', 'POST', '/users', { name: 'x', username: 'x', password: 'long-enough', role: 'owner' })).status, 403);
+});
+test('salaries stay with the owner and the accountant', async () => {
+  const s = await ok('owner', 'POST', '/staff', { name: 'Helper Asha', joined: '2026-01-01', salary: 1234500 });
+  for (const role of ['manager', 'accountant']) assert.equal((await call(role, 'POST', '/staff', { name: 'x', joined: '2026-01-01' })).status, 403);
+  await ok('accountant', 'POST', '/staff-payments', { staff_id: s.id, amount: 7000, mode: 'cash', note: 'for the wedding' });
+  assert.doesNotMatch(JSON.stringify(await ok('manager', 'GET', '/cashbook')), /wedding|Asha/); assert.doesNotMatch(JSON.stringify([await ok('manager', 'GET', '/attendance'), await ok('sales', 'GET', '/sellers')]), /1234500|7000/);
+  assert.match(JSON.stringify(await ok('accountant', 'GET', '/cashbook')), /Helper Asha/); assert.equal((await call('manager', 'GET', `/staff/${s.id}/ledger`)).status, 403);
 });
 test('purchase prices never reach sales or warehouse staff', async () => {
   const cat = (await ok('owner', 'GET', '/categories'))[0].id, p = (await ok('owner', 'POST', '/products', { name: 'Secret fan', category_id: cat, price: 200000, cost: 123457, opening: 5, barcode: '555' })).id;

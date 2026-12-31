@@ -10,6 +10,7 @@ import * as stock from '../lib/stock.js';
 import * as sales from '../lib/sales.js';
 import * as buy from '../lib/purchases.js';
 import * as money from '../lib/money.js';
+import * as staff from '../lib/staff.js';
 import * as reports from '../lib/reports.js';
 import { forecast, insights } from '../lib/insights.js';
 import * as wa from '../lib/whatsapp.js';
@@ -251,4 +252,74 @@ test('data survives closing and opening the file again', () => {
   const file = join(mkdtempSync(join(tmpdir(), 'erp-')), 's.db'); let db = openDb(file);
   db.insert('suppliers', { name: 'S', created_at: now() }); db.raw.close(); db = openDb(file);
   assert.equal(db.val('SELECT count(*) FROM suppliers'), 1); assert.equal(db.val('SELECT count(*) FROM categories'), 30); db.raw.close();
+});
+
+// A finished month: the one before this
+const lastMonth = addMonths(day().slice(0, 8) + '01', -1), M = lastMonth.slice(0, 7), DAYS = Number(addDays(addMonths(lastMonth, 1), -1).slice(8)), on = (n) => `${M}-${String(n).padStart(2, '0')}`;
+const worker = (ctx, b = {}) => staff.saveStaff(ctx, { name: 'Asha', joined: addMonths(lastMonth, -6), salary: 3000000, ...b }).id;
+const salary = (db, id, month = M) => staff.salaries(db, { month }).rows.find((r) => r.id === id);
+
+test('salary: absent and half days are cut, leave and days off are not', () => {
+  const { db, ctx } = setup(), id = worker(ctx);
+  assert.equal(salary(db, id).total, 3000000);
+  [['absent', 1], ['absent', 2], ['half', 3], ['leave', 4], ['off', 5], ['present', 6]].forEach(([status, d]) => staff.mark(ctx, { date: on(d), marks: [{ staff_id: id, status }] }));
+  const w = salary(db, id);
+  assert.deepEqual([w.paid_days, w.unmarked, w.total], [DAYS - 2.5, DAYS - 6, Math.round((30000 * (DAYS - 2.5)) / DAYS) * 100]);
+  staff.mark(ctx, { date: on(1), marks: [{ staff_id: id, status: '' }] });
+  assert.equal(salary(db, id).paid_days, DAYS - 1.5);
+  assert.throws(() => staff.mark(ctx, { date: addDays(day(), 1), marks: [{ staff_id: id, status: 'present' }] }), /future/);
+  assert.throws(() => staff.mark(ctx, { date: on(1), marks: [{ staff_id: id, status: 'late' }] }), /not valid/);
+});
+
+test('salary: only the days between joining and leaving are paid', () => {
+  const { db, ctx } = setup(), late = worker(ctx, { joined: on(11) }), gone = worker(ctx, { left_on: on(10) }), old = worker(ctx, { left_on: addDays(lastMonth, -1) });
+  assert.equal(salary(db, late).paid_days, DAYS - 10); assert.equal(salary(db, gone).paid_days, 10); assert.equal(salary(db, old), undefined);
+  assert.throws(() => staff.mark(ctx, { date: on(12), marks: [{ staff_id: gone, status: 'present' }] }), /not working/);
+  assert.throws(() => staff.makeSalary(ctx, { staff_id: worker(ctx), month: day().slice(0, 7) }), /after the month is over/);
+});
+
+test('commission: before GST, less returns, for the person chosen on the bill', () => {
+  const { db, ctx, add } = setup(), fan = add({ name: 'Fan', price: 118000, cost: 50000, opening: 20 });
+  const mine = worker(ctx, { user_id: ctx.user.id, commission_pct: 2, salary: 0 }), other = worker(ctx, { name: 'Bala', commission_pct: 1, salary: 0 });
+  const sell = (date, qty, x = {}) => sales.createSale(ctx, { date, items: [{ product_id: fan, qty }], payments: [{ mode: 'cash', amount: 118000 * qty }], ...x }).id;
+  const a = sell(on(5), 3), b = sell(on(6), 2, { staff_id: other });
+  assert.deepEqual([salary(db, mine).sales, salary(db, mine).commission, salary(db, other).commission], [300000, 6000, 2000]);
+  sales.returnSale(ctx, { sale_id: a, reason: 'x', refund_mode: 'cash', items: [{ item_id: db.val('SELECT id FROM sale_items WHERE sale_id=?', a), qty: 1 }] });
+  assert.equal(salary(db, mine).sales, 300000); assert.equal(salary(db, mine, day().slice(0, 7)).sales, -100000);
+  staff.changeSeller(ctx, b, mine);
+  assert.deepEqual([salary(db, mine).sales, salary(db, other).sales], [500000, 0]);
+  assert.equal(reports.salesBy(db, 'staff', lastMonth, day()).find((r) => r.label === 'Asha').sales, 400000);
+  // A made salary fixes the month
+  staff.makeSalary(ctx, { staff_id: mine, month: M });
+  assert.throws(() => sell(on(7), 1), /already made/); assert.throws(() => staff.changeSeller(ctx, b, other), /already made/); assert.throws(() => staff.mark(ctx, { date: on(1), marks: [{ staff_id: mine, status: 'absent' }] }), /already made/);
+  assert.throws(() => sell(day(), 1, { staff_id: worker(ctx, { left_on: on(2) }) }), /not working/);
+});
+
+test('advances, salary, payment and profit agree', () => {
+  const { db, ctx } = setup(), id = worker(ctx, { opening: 100000 });
+  staff.payStaff(ctx, { staff_id: id, amount: 500000, mode: 'cash', date: on(15) });
+  assert.equal(staff.staffBalance(db, id), -600000); assert.equal(reports.pnl(db, lastMonth, day()).spent, 0);
+  assert.throws(() => staff.makeSalary(ctx, { staff_id: id, month: M, deduction: 100 }), /Note is required/);
+  assert.throws(() => staff.makeSalary(ctx, { staff_id: id, month: M, deduction: 3000100, note: 'x' }), /more than the pay/);
+  const slip = staff.makeSalary(ctx, { staff_id: id, month: M, bonus: 200000, deduction: 50000, note: 'Festival bonus, broken glass' });
+  assert.equal(slip.total, 3150000); assert.throws(() => staff.makeSalary(ctx, { staff_id: id, month: M }), /already made/);
+  assert.equal(staff.payStaff(ctx, { staff_id: id, amount: 2550000, mode: 'bank' }).balance, 0);
+  assert.equal(staff.staffLedger(db, id).balance, 0); assert.equal(staff.listStaff(db)[0].balance, 0);
+  const p = reports.pnl(db, lastMonth, day()); assert.deepEqual([p.spent, p.net], [3150000, -3150000]);
+  assert.equal(money.cashbook(db, lastMonth, day()).entries.find((e) => e.kind === 'staff').party, 'Asha');
+  // A later rise does not change a salary already made; cancelling frees the month
+  staff.saveStaff(ctx, { name: 'Asha', joined: addMonths(lastMonth, -6), salary: 9000000 }, id);
+  assert.equal(salary(db, id).total, 3150000);
+  staff.voidSalary(ctx, slip.id, 'Wrong days'); assert.equal(salary(db, id).total, 9000000); assert.equal(reports.pnl(db, lastMonth, day()).spent, 0);
+  assert.deepEqual(staff.makeAll(ctx, { month: M }).count, 1); assert.equal(staff.makeAll(ctx, { month: M }).count, 0);
+  db.set('shop', { ...db.setting('shop'), locked_to: addDays(addMonths(lastMonth, 1), -1) });
+  assert.throws(() => staff.voidSalary(ctx, staff.salaries(db, { month: M }).rows[0].slip_id, 'x'), /closed/);
+});
+
+test('one sign-in belongs to one person, and a manager cannot cancel staff payments', () => {
+  const { db, ctx } = setup(), id = worker(ctx, { user_id: ctx.user.id });
+  assert.throws(() => worker(ctx, { name: 'Bala', user_id: ctx.user.id }), /already belongs to Asha/); assert.throws(() => worker(ctx, { user_id: 99 }), /not found/); assert.throws(() => worker(ctx, { left_on: '2000-01-01' }), /before/);
+  const pay = staff.payStaff(ctx, { staff_id: id, amount: 100, mode: 'cash' });
+  assert.throws(() => money.voidMoney({ db, user: { id: 1, role: 'manager' } }, pay.id, 'x'), /owner or accountant/);
+  money.voidMoney({ db, user: { id: 1, role: 'accountant' } }, pay.id, 'x'); assert.equal(staff.staffBalance(db, id), 0);
 });
